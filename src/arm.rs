@@ -302,6 +302,7 @@ fn sweep_bound(arm: &Arm, a: &[f64], b: &[f64]) -> f64 {
 
 /// True if every configuration on the straight move from `a` to `b` is free (`a` is taken as free, `b` is checked). The configurations checked are
 /// close enough that no point of the arm travels more than `sweep_m` between two of them, besides the `resolution_rad` of the widest joint.
+/// A move that would need more than `MAX_STEPS_PER_MOVE` checks is not free: it cannot be shown to be.
 fn move_is_free(scenario: &ArmScenario, a: &[f64], b: &[f64]) -> bool {
     let widest = a
         .iter()
@@ -310,7 +311,11 @@ fn move_is_free(scenario: &ArmScenario, a: &[f64], b: &[f64]) -> bool {
         .fold(0.0, f64::max);
     let by_angle = widest / scenario.config.resolution_rad;
     let by_sweep = sweep_bound(&scenario.arm, a, b) / scenario.config.sweep_m;
-    let steps = by_angle.max(by_sweep).ceil().clamp(1.0, MAX_STEPS_PER_MOVE) as usize;
+    let needed = by_angle.max(by_sweep).ceil();
+    if !needed.is_finite() || needed > MAX_STEPS_PER_MOVE {
+        return false;
+    }
+    let steps = needed.max(1.0) as usize;
     (1..=steps).all(|i| {
         let t = i as f64 / steps as f64;
         let q: Vec<f64> = a.iter().zip(b).map(|(x, y)| x + (y - x) * t).collect();
@@ -791,6 +796,16 @@ mod tests {
             plan_arm(&bounded),
             Ok(vec![bounded.start.clone(), bounded.goal.clone()])
         );
+    }
+
+    #[test]
+    fn a_move_that_cannot_be_checked_completely_is_not_free() {
+        let mut fine = one_joint_scenario(0.5, 1e-9);
+        fine.obstacles.clear();
+        assert!(!move_is_free(&fine, &fine.start, &fine.goal));
+        let mut coarse = one_joint_scenario(0.5, 0.05);
+        coarse.obstacles.clear();
+        assert!(move_is_free(&coarse, &coarse.start, &coarse.goal));
     }
 
     #[test]
