@@ -21,6 +21,7 @@
 mod arm;
 mod fleet;
 mod geometry;
+mod host_guard;
 mod kdtree;
 mod obstacle;
 mod rng;

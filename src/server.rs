@@ -319,6 +319,11 @@ pub fn run(server: &Server, token: &Option<String>, metrics: bool) {
 pub fn run_with(server: &Server, token: &Option<String>, metrics: bool, plan: PlanSettings) {
     METRICS.start();
     for request in server.incoming_requests() {
+        let credential = token.is_some();
+        let Some(request) = crate::host_guard::screen(request, &server.server_addr(), credential)
+        else {
+            continue;
+        };
         if is_metrics_request(&request) {
             // closed unless the configuration opens it (then the route does not exist)
             if !metrics {
