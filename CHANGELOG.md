@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [0.1.7] - Hardening and fixes
 
 - **A web page can no longer use this service through the browser of its own machine:** with no token configured, a page opened on the same computer could point its domain at 127.0.0.1 (DNS rebinding) and read from and post to the API. While the service listens on loopback with no token, a request whose `Host` or `Origin` header does not name this machine now gets `421`; `HYDRA_UMC_PATH_PLANNER_3D_ALLOWED_HOSTS` lists other names to accept (comma separated). A service with a token is not affected.
 - **A move of the arm that cannot be checked completely is no longer taken as free:** with a very small `sweep_m` the planner cut the number of checks of a move to 100,000 without a word and accepted it with fewer than asked. Such a move is now treated as blocked, as the path validator already did.
