@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The shared project tool is refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
 - **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
 
 - **Tests of the loopback check and of two usage errors, and a higher coverage floor:** the test of the address check covers a host name, a bare address with and without brackets and a network address; the command line is tested for an unknown option of `validate` and for `fleet` without a file. The floor of the line coverage goes from 96 to 96.7.
