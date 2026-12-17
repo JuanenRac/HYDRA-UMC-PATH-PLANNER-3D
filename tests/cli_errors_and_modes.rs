@@ -494,6 +494,29 @@ fn a_zones_file_that_cannot_be_read_or_holds_a_danger_zone_that_is_not_a_box_is_
 }
 
 #[test]
+fn an_unknown_option_of_validate_and_a_fleet_without_a_file_are_usage_errors() {
+    let (code, stdout, stderr) = run(&[
+        Path::new("validate"),
+        Path::new("scenario.json"),
+        Path::new("path.json"),
+        Path::new("--bogus"),
+    ]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stderr.contains("unknown option for validate: --bogus"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
+
+    let (code, stdout, stderr) = run(&[Path::new("fleet")]);
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stderr.contains("Usage: hydra-umc-path-planner-3d fleet <fleet.json>"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn the_fleet_command_plans_the_robots_in_order_and_reports_each() {
     let fleet = temp(
         "fleet.json",

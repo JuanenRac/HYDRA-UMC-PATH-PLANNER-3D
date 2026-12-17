@@ -447,6 +447,33 @@ mod tests {
     }
 
     #[test]
+    fn a_loopback_address_is_told_from_a_name_or_a_network_address() {
+        for local in [
+            "127.0.0.1:8117",
+            "[::1]:8117",
+            "localhost:8117",
+            "LOCALHOST",
+            "localhost",
+            "[::1]",
+            "::1",
+            "127.0.0.1",
+        ] {
+            assert!(is_loopback_addr(local), "{local}");
+        }
+        for remote in [
+            "0.0.0.0:8117",
+            "10.0.0.5",
+            "10.0.0.5:8117",
+            "example.com:80",
+            "example.com",
+            "[2001:db8::1]:8117",
+            "",
+        ] {
+            assert!(!is_loopback_addr(remote), "{remote}");
+        }
+    }
+
+    #[test]
     fn the_listener_is_loopback_by_default_and_refuses_the_network_without_a_token() {
         let defaults = parse_options(&[], None).unwrap();
         assert_eq!(defaults.addr, DEFAULT_ADDR);
