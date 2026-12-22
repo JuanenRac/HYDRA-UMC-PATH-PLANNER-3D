@@ -187,6 +187,110 @@ mod tests {
         assert_eq!(foreign_header([("Host", "third")], allowed), Some("Host"));
     }
 
+    #[test]
+    fn the_variable_of_the_extra_names_is_the_one_the_documentation_gives() {
+        assert_eq!(
+            allowed_hosts_variable(),
+            "HYDRA_UMC_PATH_PLANNER_3D_ALLOWED_HOSTS"
+        );
+    }
+
+    #[test]
+    fn an_address_that_is_not_loopback_is_foreign_even_when_it_looks_local() {
+        for value in [
+            "0.0.0.0",
+            "0.0.0.0:80",
+            "[::2]",
+            "[::]",
+            "128.0.0.1",
+            "localhost.localdomain",
+        ] {
+            assert_eq!(host(value), Some("Host"), "{value}");
+        }
+    }
+
+    #[test]
+    fn user_information_and_paths_in_an_origin_never_pass() {
+        for value in [
+            "http://localhost@evil.example",
+            "http://localhost:80@evil.example",
+            "http://evil.example\\@localhost",
+            "http://localhost:3000?x=1",
+            "localhost",
+            "",
+        ] {
+            assert_eq!(
+                foreign_header([("Origin", value)], ""),
+                Some("Origin"),
+                "{value}"
+            );
+        }
+        for value in [
+            "http://localhost/some/path",
+            "https://[::1]:8443/",
+            "http://127.0.0.1",
+        ] {
+            assert_eq!(foreign_header([("Origin", value)], ""), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn the_names_of_the_headers_ignore_the_case_and_the_host_is_judged_first_when_it_comes_first() {
+        assert_eq!(foreign_header([("HOST", "evil.example")], ""), Some("Host"));
+        assert_eq!(
+            foreign_header([("ORIGIN", "http://evil.example")], ""),
+            Some("Origin")
+        );
+        assert_eq!(
+            foreign_header(
+                [("Host", "evil.example"), ("Origin", "http://evil.example")],
+                ""
+            ),
+            Some("Host")
+        );
+        assert_eq!(
+            foreign_header(
+                [
+                    ("Accept", "evil.example"),
+                    ("X-Forwarded-Host", "evil.example")
+                ],
+                ""
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_or_unreadable_entry_of_the_list_never_opens_the_door() {
+        for allowed in [
+            "",
+            ",,",
+            " , ",
+            "evil.example/x",
+            "user@evil.example",
+            "evil.example:port",
+        ] {
+            assert_eq!(
+                foreign_header([("Host", "evil.example")], allowed),
+                Some("Host"),
+                "{allowed:?}"
+            );
+            assert_eq!(
+                foreign_header([("Host", "")], allowed),
+                Some("Host"),
+                "{allowed:?}"
+            );
+        }
+        assert_eq!(
+            foreign_header([("Host", "cell.local")], "cell.local."),
+            None
+        );
+        assert_eq!(
+            foreign_header([("Origin", "http://cell.local:81")], "CELL.LOCAL"),
+            None
+        );
+    }
+
     fn ask(host: &str, has_credential: bool) -> (bool, String) {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("a free port");
         let address = server.server_addr().to_ip().expect("an ip listener");

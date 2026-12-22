@@ -173,4 +173,85 @@ mod tests {
         let missing = r#"{"zones":[{"id":"d","level":"danger","min":{"x":0,"y":0,"z":0}}]}"#;
         assert!(danger_boxes(missing).unwrap_err().contains("max"));
     }
+
+    #[test]
+    fn a_zone_without_an_id_is_named_by_its_position() {
+        let text =
+            r#"{"zones":[{"id":"a","level":"warning"},{"level":"danger","shape":"cylinder"}]}"#;
+        let error = danger_boxes(text).unwrap_err();
+        assert!(
+            error.contains("#1") && error.contains("cylinder"),
+            "{error}"
+        );
+        let no_level = r#"{"zones":[{"min":{"x":0,"y":0,"z":0}}]}"#;
+        assert!(danger_boxes(no_level).unwrap_err().contains("#0"));
+    }
+
+    #[test]
+    fn an_unknown_or_mistyped_level_is_refused_and_the_case_counts() {
+        for level in [r#""critical""#, r#""Danger""#, r#""WARNING""#, "1", "null"] {
+            let text = format!(r#"{{"zones":[{{"id":"z","level":{level}}}]}}"#);
+            let error = danger_boxes(&text).unwrap_err();
+            assert!(
+                error.contains("zone z") && error.contains("danger or warning"),
+                "{level}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_document_without_a_list_of_zones_is_refused_and_an_empty_list_is_free() {
+        for text in ["[]", r#"{"zones":{}}"#, r#"{"zones":"none"}"#, "null", "7"] {
+            assert!(
+                danger_boxes(text).unwrap_err().contains("no zones list"),
+                "{text}"
+            );
+        }
+        assert!(danger_boxes(r#"{"zones":[]}"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_solids_keep_the_order_of_the_file_and_skip_the_warnings() {
+        let text = r#"{"zones":[
+            {"id":"a","level":"danger","shape":"capsule","start":{"x":0,"y":0,"z":0},"end":{"x":0,"y":0,"z":1},"radius":0.5},
+            {"id":"w","level":"warning","min":{"x":0,"y":0,"z":0},"max":{"x":9,"y":9,"z":9}},
+            {"id":"b","level":"danger","shape":"aabb","min":{"x":0,"y":0,"z":0},"max":{"x":2,"y":2,"z":2}},
+            {"id":"c","level":"danger","shape":"obb","center":{"x":0,"y":0,"z":0},"half_extents":{"x":1,"y":1,"z":1}}]}"#;
+        let solids = danger_boxes(text).unwrap();
+        assert_eq!(solids.len(), 3);
+        assert!(matches!(solids[0], Solid::Capsule(_)));
+        assert!(matches!(solids[1], Solid::Aabb(_)));
+        assert!(matches!(solids[2], Solid::Obb(_)));
+    }
+
+    #[test]
+    fn a_point_that_is_not_a_point_and_a_radius_that_is_not_a_number_are_refused_by_name() {
+        let bad_point =
+            r#"{"zones":[{"id":"p1","level":"danger","min":5,"max":{"x":1,"y":1,"z":1}}]}"#;
+        let error = danger_boxes(bad_point).unwrap_err();
+        assert!(
+            error.contains("p1") && error.contains("min is not a point"),
+            "{error}"
+        );
+        let short_point = r#"{"zones":[{"id":"p2","level":"danger","min":{"x":0,"y":0},"max":{"x":1,"y":1,"z":1}}]}"#;
+        assert!(danger_boxes(short_point).unwrap_err().contains("p2"));
+        let text_radius = r#"{"zones":[{"id":"k2","level":"danger","shape":"capsule","start":{"x":0,"y":0,"z":0},"end":{"x":1,"y":0,"z":0},"radius":"big"}]}"#;
+        let error = danger_boxes(text_radius).unwrap_err();
+        assert!(
+            error.contains("k2") && error.contains("no radius"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_missing_shape_is_an_aligned_box_like_an_explicit_one() {
+        let implicit = r#"{"zones":[{"id":"a","level":"danger","min":{"x":0,"y":0,"z":0},"max":{"x":1,"y":2,"z":3}}]}"#;
+        let explicit = r#"{"zones":[{"id":"a","level":"danger","shape":"aabb","min":{"x":0,"y":0,"z":0},"max":{"x":1,"y":2,"z":3}}]}"#;
+        assert_eq!(
+            format!("{:?}", danger_boxes(implicit).unwrap()),
+            format!("{:?}", danger_boxes(explicit).unwrap())
+        );
+        let wrong_type = r#"{"zones":[{"id":"s","level":"danger","shape":3}]}"#;
+        assert!(danger_boxes(wrong_type).unwrap_err().contains("no min"));
+    }
 }
