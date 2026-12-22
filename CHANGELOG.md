@@ -13,6 +13,8 @@ All notable changes to this project are documented here.
 
 - **Tests of the loopback check and of two usage errors, and a higher coverage floor:** the test of the address check covers a host name, a bare address with and without brackets and a network address; the command line is tested for an unknown option of `validate` and for `fleet` without a file. The floor of the line coverage goes from 96 to 96.7.
 
+- **Tests of the zones file and of the check of the `Host` and `Origin` headers:** the zones file is tested for a zone with no id (named by its position), a level that is unknown, written in another case or not text, a document with no list of zones, the order of the solids, a point or a radius of the wrong type and the default shape; the header check is tested for addresses that only look local (`0.0.0.0`, `[::]`), user information and query strings in an origin, the case of the header names, and empty or unreadable entries of the list of extra names. Deterministic unit tests; no behavior changes.
+
 ## [0.1.7] - Hardening and fixes
 
 - **The shared tool lock no longer names the removed workflow:** `tools/shared_tools.lock.json` drops `dashboard-dispatch.yml`, which is not part of the repository any more.
