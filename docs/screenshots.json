@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "validate.png",
+      "alt": {
+        "en": "Path validation",
+        "es": "Validación de trayectorias",
+        "fr": "Validation des trajectoires",
+        "it": "Validazione dei percorsi",
+        "de": "Pfadprüfung",
+        "zh": "路径校验",
+        "ja": "経路の検証",
+        "pt": "Validação de trajetórias"
+      },
+      "caption": {
+        "en": "`validate` accepts a planned path and reports the segment of a straight line that crosses an obstacle.",
+        "es": "`validate` acepta una trayectoria planificada y señala el tramo de una línea recta que atraviesa un obstáculo.",
+        "fr": "`validate` accepte une trajectoire planifiée et signale le segment d'une ligne droite qui traverse un obstacle.",
+        "it": "`validate` accetta un percorso pianificato e segnala il tratto di una linea retta che attraversa un ostacolo.",
+        "de": "`validate` akzeptiert einen geplanten Pfad und meldet den Abschnitt einer Geraden, der ein Hindernis schneidet.",
+        "zh": "`validate` 接受规划出的路径，并指出直线中穿过障碍物的线段。",
+        "ja": "`validate` は計画した経路を受け入れ、障害物を横切る直線の区間を報告します。",
+        "pt": "`validate` aceita uma trajetória planeada e assinala o troço de uma linha reta que atravessa um obstáculo."
+      }
+    }
+  ]
+}

@@ -116,6 +116,16 @@ flowchart TB
 * **Warum `max_duration_ms` eine Prüfung der realen Uhr ist, nicht nur ein niedrigeres `max_iterations`.** Die Iterationsanzahl allein kann die reale Zeit nicht begrenzen: Eine Szene mit dichteren Hindernissen macht die Kollisionsprüfungen jeder Iteration proportional langsamer, sodass dasselbe Iterationsbudget auf einer pathologischen Szene eine völlig andere reale Zeit benötigen kann als auf einer offenen. Ein Planeraufruf in einer Echtzeit-Regelschleife braucht ein echtes Zeitbudget, kein Ersatz dafür.
 * **Warum `validate` ein neuer Unterbefehl ist, statt zu ändern, was `plan()` zurückgibt.** `rrt::plan()` gibt bereits nur Pfade zurück, die konstruktionsbedingt kollisionsfrei sind - dort gibt es keine Lücke zu schließen. `validate_path()`/der `validate`-Unterbefehl existiert für Pfade, die NICHT aus einem frischen `plan()`-Aufruf in diesem Prozess stammen: ein zwischengespeicherter/wiedergegebener Pfad, einer, der von einem anderen Prozess weitergeleitet wurde, ein von Hand bearbeitetes Szenario - bei denen sich die Hindernismenge seit der Berechnung des Pfades geändert haben könnte. Dasselbe Muster, das im gesamten Ökosystem verwendet wird: ein neuer, abgesicherter Einstiegspunkt neben einer unveränderten Low-Level-Primitive.
 
+## 🖼️ Screenshots
+
+Aufgenommen auf einem Prüfstand mit erfundenen Beispieldaten und ohne eine echte Anlage dahinter.
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="Pfadprüfung" width="100%">
+</p>
+
+<p align="center"><em>`validate` akzeptiert einen geplanten Pfad und meldet den Abschnitt einer Geraden, der ein Hindernis schneidet.</em></p>
+
 ## 🚀 Schnellstart
 
 Benötigt die stabile Rust-Toolchain (Edition 2021) mit `cargo`.
@@ -213,7 +223,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs: der Vertrag der Kommandozeile (stdout ist nur das JSON-Ergebnis, eine Teilkonfiguration nutzt Standardwerte, ein Pfad beginnt am Start und endet am Ziel)
 ├── scenarios/                 JSON-Beispielszenarien
 ├── docs/                      Dokumente des Projekts
-├── images/                    Medien und Diagramme
+├── images/                    README-Banner und Screenshots
 ├── tools/                     Projektwerkzeuge und CI-Prüfungen
 ├── .github/                   CI-Workflow und Issue-Vorlagen
 ├── mejoras_futuras.txt        Die vollständige, ehrliche Liste dessen, was bewusst zurückgestellt wurde und warum

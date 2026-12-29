@@ -116,6 +116,16 @@ flowchart TB
 * **Perché `max_duration_ms` è un controllo sull'orologio reale, non solo un `max_iterations` più basso.** Il solo numero di iterazioni non può limitare il tempo reale: una scena con ostacoli più densi rende i controlli di collisione di ogni iterazione proporzionalmente più lenti, quindi lo stesso budget di iterazioni può richiedere un tempo reale molto diverso su una scena patologica rispetto a una aperta. Una chiamata al pianificatore all'interno di un ciclo di controllo in tempo reale ha bisogno di un vero budget di tempo, non di un suo sostituto.
 * **Perché `validate` è un nuovo sottocomando invece di cambiare ciò che restituisce `plan()`.** `rrt::plan()` restituisce già solo percorsi costruiti privi di collisioni - non c'è nessun divario da colmare li'. `validate_path()`/il sottocomando `validate` esiste per percorsi che NON provengono da una chiamata `plan()` fresca in questo processo: un percorso in cache/riprodotto, uno inoltrato da un altro processo, uno scenario modificato a mano - dove l'insieme di ostacoli potrebbe essere cambiato da quando il percorso è stato calcolato. Lo stesso schema usato in tutto l'ecosistema: un nuovo punto di ingresso con verifica aggiunto accanto a una primitiva di basso livello invariata.
 
+## 🖼️ Schermate
+
+Catturate su un banco di prova con dati di esempio inventati e senza alcuna installazione reale dietro.
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="Validazione dei percorsi" width="100%">
+</p>
+
+<p align="center"><em>`validate` accetta un percorso pianificato e segnala il tratto di una linea retta che attraversa un ostacolo.</em></p>
+
 ## 🚀 Avvio rapido
 
 Richiede la toolchain Rust stabile (edizione 2021) con `cargo`.
@@ -211,7 +221,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs: il contratto della riga di comando (stdout è solo il risultato JSON, una configurazione parziale usa i valori predefiniti, un percorso inizia dalla partenza e finisce all'obiettivo)
 ├── scenarios/                 scenari JSON di esempio
 ├── docs/                      documenti del progetto
-├── images/                    Media e diagrammi
+├── images/                    Banner e schermate del README
 ├── tools/                     strumenti del progetto e controlli della CI
 ├── .github/                   workflow di CI e modelli di segnalazione
 ├── mejoras_futuras.txt        L'elenco completo e onesto di ciò che è deliberatamente rimandato, e perché

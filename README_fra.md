@@ -116,6 +116,16 @@ flowchart TB
 * **Pourquoi `max_duration_ms` est une vérification de l'horloge réelle, pas juste un `max_iterations` plus bas.** Le nombre d'itérations seul ne peut pas borner le temps réel : une scène avec des obstacles plus denses rend les vérifications de collision de chaque itération proportionnellement plus lentes, donc le même budget d'itérations peut prendre un temps réel très différent sur une scène pathologique par rapport à une scène ouverte. Un appel au planificateur dans une boucle de contrôle temps réel a besoin d'un vrai budget de temps, pas d'un substitut.
 * **Pourquoi `validate` est une nouvelle sous-commande plutôt qu'un changement de ce que renvoie `plan()`.** `rrt::plan()` ne renvoie déjà que des trajectoires construites sans collision - il n'y a rien à corriger là. `validate_path()`/la sous-commande `validate` existe pour des trajectoires qui NE proviennent PAS d'un appel `plan()` frais dans ce processus : une trajectoire mise en cache/rejouée, une relayée par un autre processus, un scénario modifié à la main - où l'ensemble d'obstacles a pu changer depuis le calcul de la trajectoire. Le même motif utilisé dans tout l'écosystème : un nouveau point d'entrée protégé ajouté à côté d'une primitive de bas niveau inchangée.
 
+## 🖼️ Captures d'écran
+
+Capturées sur un banc d'essai avec des données d'exemple fictives et sans installation réelle derrière.
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="Validation des trajectoires" width="100%">
+</p>
+
+<p align="center"><em>`validate` accepte une trajectoire planifiée et signale le segment d'une ligne droite qui traverse un obstacle.</em></p>
+
 ## 🚀 Démarrage rapide
 
 Nécessite la chaîne d'outils Rust stable (édition 2021) avec `cargo`.
@@ -212,7 +222,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs : le contrat de la ligne de commande (stdout n'est que le résultat JSON, une configuration partielle utilise les valeurs par défaut, un chemin commence au départ et finit à l'objectif)
 ├── scenarios/                 scénarios JSON d'exemple
 ├── docs/                      documents du projet
-├── images/                    Médias et diagrammes
+├── images/                    Bannière et captures du README
 ├── tools/                     outils du projet et vérifications de la CI
 ├── .github/                   workflow de CI et modèles de tickets
 ├── mejoras_futuras.txt        La liste complète et honnête de ce qui est délibérément reporté, et pourquoi

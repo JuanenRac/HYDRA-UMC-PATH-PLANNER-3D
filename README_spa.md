@@ -116,6 +116,16 @@ flowchart TB
 * **Por qué `max_duration_ms` es una comprobación de reloj real y no solo un `max_iterations` más bajo.** El número de iteraciones por sí solo no puede acotar el tiempo real: una escena con obstáculos más densos hace que las comprobaciones de colisión de cada iteración sean proporcionalmente más lentas, así que el mismo presupuesto de iteraciones puede tardar un tiempo real muy distinto en una escena patológica frente a una abierta. Una llamada al planificador dentro de un bucle de control en tiempo real necesita un presupuesto de tiempo real, no un sustituto.
 * **Por qué `validate` es un subcomando nuevo en vez de cambiar lo que devuelve `plan()`.** `rrt::plan()` ya solo devuelve rutas libres de colision por construccion - no hay hueco que cerrar ahi. `validate_path()`/el subcomando `validate` existe para rutas que NO vinieron de una llamada fresca a `plan()` en este proceso: una ruta cacheada/reproducida, una recibida de otro proceso, un escenario editado a mano - donde el conjunto de obstaculos puede haber cambiado desde que se calculo la ruta. El mismo patron usado en todo el ecosistema: un punto de entrada nuevo con verja añadido junto a una primitiva de bajo nivel sin tocar.
 
+## 🖼️ Capturas de pantalla
+
+Capturadas en un banco de pruebas con datos de ejemplo inventados y sin ninguna instalación real detrás.
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="Validación de trayectorias" width="100%">
+</p>
+
+<p align="center"><em>`validate` acepta una trayectoria planificada y señala el tramo de una línea recta que atraviesa un obstáculo.</em></p>
+
 ## 🚀 Inicio rápido
 
 Requiere la cadena de herramientas estable de Rust (edición 2021) con `cargo`.
@@ -211,7 +221,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs: el contrato de la línea de órdenes (la salida es solo el resultado JSON, una configuración parcial usa valores por defecto, un camino empieza en el inicio y acaba en la meta)
 ├── scenarios/                 escenarios JSON de ejemplo
 ├── docs/                      documentos del proyecto
-├── images/                    Medios y diagramas
+├── images/                    Banner y capturas del README
 ├── tools/                     herramientas del proyecto y comprobaciones del CI
 ├── .github/                   flujo de CI y plantillas de incidencias
 ├── mejoras_futuras.txt        La lista completa y honesta de lo que queda deliberadamente diferido, y por qué
