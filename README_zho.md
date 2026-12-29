@@ -118,6 +118,16 @@ flowchart TB
 * **为何 `max_duration_ms` 是一次真实时钟检查，而不仅仅是更低的 `max_iterations`。** 单靠迭代次数无法限制真实时间：障碍物更密集的场景会让每次迭代的碰撞检测成比例地变慢，因此同样的迭代预算在一个病态场景和一个开阔场景上耗费的真实时间可能天差地别。处于实时控制循环中的规划器调用需要一个真正的时间预算，而不是它的替代品。
 * **为何 `validate` 是一个新的子命令，而不是修改 `plan()` 的返回值。** `rrt::plan()` 已经只会返回按构造就无碰撞的路径——那里没有需要弥补的缺口。`validate_path()`/`validate` 子命令是为了处理并非来自本进程内一次全新 `plan()` 调用的路径：一条缓存/重放的路径、一条从另一个进程转发来的路径、一个手工编辑过的场景——这些情况下障碍物集合可能在路径计算完成后发生了变化。这与整个生态系统中使用的模式相同：在不变的底层原语旁边添加一个受保护的新入口点。
 
+## 🖼️ 屏幕截图
+
+在测试台上使用虚构的示例数据截取，背后没有真实的安装。
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="路径校验" width="100%">
+</p>
+
+<p align="center"><em>`validate` 接受规划出的路径，并指出直线中穿过障碍物的线段。</em></p>
+
 ## 🚀 快速开始
 
 需要稳定版 Rust 工具链（2021 版）及 `cargo`。
@@ -207,7 +217,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs: 命令行契约 (stdout 只有 JSON 结果,部分配置使用默认值,路径从起点开始、在目标结束)
 ├── scenarios/                 示例 JSON 场景
 ├── docs/                      项目文档
-├── images/                    媒体与图示
+├── images/                    README 横幅和截图
 ├── tools/                     项目工具和 CI 检查
 ├── .github/                   CI 工作流和 Issue 模板
 ├── mejoras_futuras.txt        完整、诚实地列出哪些内容被有意推迟及原因

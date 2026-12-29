@@ -116,6 +116,16 @@ flowchart TB
 * **Why `max_duration_ms` is a wall-clock check, not just a lower `max_iterations`.** Iteration count alone cannot bound real time: a scene with more/denser obstacles makes each iteration's collision checks proportionally slower, so the same iteration budget can take wildly different real time on a pathological scene versus an open one. A planner call sitting in a real-time control loop needs an actual time budget, not a proxy for one.
 * **Why `validate` is a new subcommand instead of changing what `plan()` returns.** `rrt::plan()` already only ever returns paths it built collision-free by construction - there's no gap to close there. `validate_path()`/the `validate` subcommand exists for paths that did NOT come from a fresh `plan()` call in this process: a cached/replayed path, one relayed from another process, a hand-edited scenario - where the obstacle set may have changed since the path was computed. Same pattern used across the ecosystem: a new, safety-gated entry point added alongside an unchanged low-level primitive.
 
+## 🖼️ Screenshots
+
+Captured on a test bench with made-up sample data and no real installation behind them.
+
+<p align="center">
+  <img src="images/screenshots/validate.png" alt="Path validation" width="100%">
+</p>
+
+<p align="center"><em>`validate` accepts a planned path and reports the segment of a straight line that crosses an obstacle.</em></p>
+
 ## 🚀 Quick start
 
 Requires the stable Rust toolchain (edition 2021) with `cargo`.
@@ -209,7 +219,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── tests/                     cli_contract.rs: the command-line contract (stdout is only the JSON result, a partial config uses defaults, a path starts at the start and ends at the goal)
 ├── scenarios/                 example JSON scenarios
 ├── docs/                      documents of the project
-├── images/                    Media and diagrams
+├── images/                    README banner and screenshots
 ├── tools/                     project tools and CI checks
 ├── .github/                   CI workflow and issue templates
 ├── mejoras_futuras.txt        The complete, honest list of what's deliberately deferred and why
