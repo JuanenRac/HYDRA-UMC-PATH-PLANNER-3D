@@ -8,7 +8,14 @@
 // the frame of its parent, moved by `origin`, turned by `rpy` (Rz * Ry * Rx) and then by the angle about `axis`. Each link is the segment between two
 // consecutive joint positions (the last one ends at `tip`, an offset in the frame of the last joint), with the radius `link_radius`, and it is tested
 // against the spheres and the boxes of the scenario. Nothing is computed by the physics replica here: the chain is in the scenario, so this runs
-// without the other program (the numbers can be compared with its `fk --envelope`). Collisions of the arm with itself are not checked.
+// without the other program (the numbers can be compared with its `fk --envelope`).
+//
+// Links are also tested against each other (capsule against capsule) unless `config.self_collision` is false. Two links that are joined by
+// less than two radii of other links are neighbours: they touch by construction and are not compared.
+//
+// A move is accepted only when every configuration on it is free, not only the ones that are sampled: each sample is tested with the link radius
+// grown by half the farthest any point can travel between two samples, and an interval that does not pass is halved until it does or until a
+// real collision (or a clearance under half a millimetre) is found.
 
 use crate::geometry::Vec3;
 use crate::obstacle::{Obstacle, Solid};
@@ -120,6 +127,8 @@ pub struct ArmConfig {
     pub goal_threshold_rad: f64,
     pub goal_bias: f64,
     pub max_iterations: u32,
+    /// whether the links are tested against each other
+    pub self_collision: bool,
 }
 
 impl Default for ArmConfig {
@@ -131,6 +140,7 @@ impl Default for ArmConfig {
             goal_threshold_rad: 0.3,
             goal_bias: 0.1,
             max_iterations: 5000,
+            self_collision: true,
         }
     }
 }
@@ -193,16 +203,116 @@ pub fn link_points(arm: &Arm, q: &[f64]) -> Vec<Vec3> {
 }
 
 /// True if any link, with its radius, touches a sphere or a box of the scenario in the configuration `q`.
-pub fn in_collision(arm: &Arm, q: &[f64], obstacles: &[Obstacle], boxes: &[Solid]) -> bool {
-    link_points(arm, q).windows(2).any(|link| {
+#[cfg(test)]
+fn in_collision(arm: &Arm, q: &[f64], obstacles: &[Obstacle], boxes: &[Solid]) -> bool {
+    touches(&link_points(arm, q), arm.link_radius, obstacles, boxes)
+}
+
+fn touches(points: &[Vec3], radius: f64, obstacles: &[Obstacle], boxes: &[Solid]) -> bool {
+    points.windows(2).any(|link| {
         obstacles
             .iter()
-            .any(|o| o.intersects_segment(link[0], link[1], arm.link_radius))
+            .any(|o| o.intersects_segment(link[0], link[1], radius))
             || boxes
                 .iter()
-                .any(|b| b.intersects_segment(link[0], link[1], arm.link_radius))
+                .any(|b| b.intersects_segment(link[0], link[1], radius))
     })
 }
+
+/// The shortest distance between the segments `p0..p1` and `q0..q1`.
+fn segment_distance(p0: Vec3, p1: Vec3, q0: Vec3, q1: Vec3) -> f64 {
+    let (d1, d2, r) = (p1.sub(p0), q1.sub(q0), p0.sub(q0));
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let (s, t);
+    if a <= 1e-18 && e <= 1e-18 {
+        (s, t) = (0.0, 0.0);
+    } else if a <= 1e-18 {
+        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
+    } else {
+        let c = d1.dot(r);
+        if e <= 1e-18 {
+            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+        } else {
+            let b = d1.dot(d2);
+            let denominator = a * e - b * b;
+            let mut along = if denominator > 1e-18 {
+                ((b * f - c * e) / denominator).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut other = (b * along + f) / e;
+            if other < 0.0 {
+                other = 0.0;
+                along = (-c / a).clamp(0.0, 1.0);
+            } else if other > 1.0 {
+                other = 1.0;
+                along = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t) = (along, other);
+        }
+    }
+    p0.add(d1.scale(s)).distance(q0.add(d2.scale(t)))
+}
+
+/// The closest a clearance may be, or the finest the travel of an interval may be cut, in metres.
+const MIN_TRAVEL_M: f64 = 1e-3;
+
+/// True if two links that are not neighbours are closer than twice `radius`.
+fn self_touches(arm: &Arm, points: &[Vec3], radius: f64) -> bool {
+    let links = points.len() - 1;
+    // two links with less than this of other links between them touch by construction
+    let neighbour = 2.0 * arm.link_radius + MIN_TRAVEL_M;
+    for i in 0..links {
+        let mut between = 0.0;
+        for j in i + 1..links {
+            let apart = between > neighbour;
+            between += points[j].distance(points[j + 1]);
+            if apart
+                && segment_distance(points[i], points[i + 1], points[j], points[j + 1])
+                    <= 2.0 * radius
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True if the configuration `q` of the scenario touches an obstacle or, unless switched off, itself, with every link `margin` wider.
+fn blocked(scenario: &ArmScenario, q: &[f64], margin: f64) -> bool {
+    let arm = &scenario.arm;
+    let points = link_points(arm, q);
+    let radius = arm.link_radius + margin;
+    touches(&points, radius, &scenario.obstacles, &scenario.boxes)
+        || (scenario.config.self_collision && self_touches(arm, &points, radius))
+}
+
+/// True if every configuration between `a` and `b` is free, when no point of the arm travels more than `travel` from one to the other (`a` and
+/// `b` themselves are not tested without the margin here, the caller does). `budget` bounds the tests: a move that needs more is not free.
+fn interval_is_free(
+    scenario: &ArmScenario,
+    a: &[f64],
+    b: &[f64],
+    travel: f64,
+    budget: &mut u32,
+) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    if !blocked(scenario, a, travel * 0.5) && !blocked(scenario, b, travel * 0.5) {
+        return true;
+    }
+    let middle: Vec<f64> = a.iter().zip(b).map(|(x, y)| (x + y) * 0.5).collect();
+    if travel <= MIN_TRAVEL_M || blocked(scenario, &middle, 0.0) {
+        return false;
+    }
+    interval_is_free(scenario, a, &middle, travel * 0.5, budget)
+        && interval_is_free(scenario, &middle, b, travel * 0.5, budget)
+}
+
+/// The most intervals tested for one move.
+const INTERVAL_BUDGET: u32 = 200_000;
 
 fn validate(scenario: &ArmScenario) -> Result<(), ArmError> {
     let invalid = |text: &str| Err(ArmError::Invalid(text.to_string()));
@@ -316,10 +426,16 @@ fn move_is_free(scenario: &ArmScenario, a: &[f64], b: &[f64]) -> bool {
         return false;
     }
     let steps = needed.max(1.0) as usize;
+    let travel = sweep_bound(&scenario.arm, a, b) / steps as f64;
+    let mut budget = INTERVAL_BUDGET;
+    let mut from = a.to_vec();
     (1..=steps).all(|i| {
         let t = i as f64 / steps as f64;
         let q: Vec<f64> = a.iter().zip(b).map(|(x, y)| x + (y - x) * t).collect();
-        !in_collision(&scenario.arm, &q, &scenario.obstacles, &scenario.boxes)
+        let free = !blocked(scenario, &q, 0.0)
+            && interval_is_free(scenario, &from, &q, travel, &mut budget);
+        from = q;
+        free
     })
 }
 
@@ -327,10 +443,10 @@ fn move_is_free(scenario: &ArmScenario, a: &[f64], b: &[f64]) -> bool {
 pub fn plan_arm(scenario: &ArmScenario) -> Result<Vec<Vec<f64>>, ArmError> {
     validate(scenario)?;
     let arm = &scenario.arm;
-    if in_collision(arm, &scenario.start, &scenario.obstacles, &scenario.boxes) {
+    if blocked(scenario, &scenario.start, 0.0) {
         return Err(ArmError::StartInCollision);
     }
-    if in_collision(arm, &scenario.goal, &scenario.obstacles, &scenario.boxes) {
+    if blocked(scenario, &scenario.goal, 0.0) {
         return Err(ArmError::GoalInCollision);
     }
     if move_is_free(scenario, &scenario.start, &scenario.goal) {
@@ -453,7 +569,7 @@ pub fn validate_arm_path(
                 issues.push(ArmPathIssue::OutsideJointLimits { index, joint });
             }
         }
-        if usable[index] && in_collision(arm, q, &scenario.obstacles, &scenario.boxes) {
+        if usable[index] && blocked(scenario, q, 0.0) {
             issues.push(ArmPathIssue::WaypointInCollision { index });
         }
     }
@@ -489,10 +605,16 @@ pub fn validate_arm_path(
             continue;
         }
         let steps = needed.max(1.0) as usize;
-        let hit = (1..steps).any(|i| {
+        let travel = changes.iter().sum::<f64>() * reach / steps as f64;
+        let mut budget = INTERVAL_BUDGET;
+        let mut from = a.clone();
+        let hit = (1..=steps).any(|i| {
             let t = i as f64 / steps as f64;
             let q: Vec<f64> = a.iter().zip(b).map(|(x, y)| x + (y - x) * t).collect();
-            in_collision(arm, &q, &scenario.obstacles, &scenario.boxes)
+            let bad = (i < steps && blocked(scenario, &q, 0.0))
+                || !interval_is_free(scenario, &from, &q, travel, &mut budget);
+            from = q;
+            bad
         });
         if hit {
             issues.push(ArmPathIssue::SegmentInCollision {
@@ -785,9 +907,9 @@ mod tests {
 
     #[test]
     fn a_thin_obstacle_cannot_hide_between_two_checked_configurations() {
-        // checked every half radian, the straight move looks free: the sphere is hit by none of the configurations visited
+        // checked every half radian, the sphere is hit by none of the configurations visited: the interval between them is still refused
         let coarse = one_joint_scenario(0.5, 1000.0);
-        assert!(move_is_free(&coarse, &coarse.start, &coarse.goal));
+        assert!(!move_is_free(&coarse, &coarse.start, &coarse.goal));
         // with the bound on the travel of the arm the same move is refused
         let bounded = one_joint_scenario(0.5, 0.05);
         assert!(!move_is_free(&bounded, &bounded.start, &bounded.goal));
@@ -796,6 +918,108 @@ mod tests {
             plan_arm(&bounded),
             Ok(vec![bounded.start.clone(), bounded.goal.clone()])
         );
+    }
+
+    #[test]
+    fn a_move_that_brushes_an_obstacle_between_two_checks_is_not_free() {
+        // a tip one metre from the axis, moving 4 cm between the only two configurations checked; a 5 mm sphere a quarter of the way
+        let mut s = one_joint_scenario(1.0, 0.05);
+        s.arm.link_radius = 0.005;
+        let angle: f64 = 0.26;
+        s.obstacles = vec![Obstacle::new(
+            Vec3::new(1.008 * angle.cos(), 1.008 * angle.sin(), 0.0),
+            0.005,
+        )];
+        assert!(
+            blocked(&s, &[angle], 0.0),
+            "the obstacle is touched on the way"
+        );
+        assert!(!blocked(&s, &[0.25], 0.0) && !blocked(&s, &[0.29], 0.0));
+        assert!(!move_is_free(&s, &[0.25], &[0.29]));
+        s.start = vec![0.25];
+        s.goal = vec![0.29];
+        assert_eq!(
+            validate_arm_path(&s, &[vec![0.25], vec![0.29]]),
+            Ok(vec![ArmPathIssue::SegmentInCollision {
+                from_index: 0,
+                to_index: 1
+            }])
+        );
+    }
+
+    #[test]
+    fn a_move_that_crosses_the_arm_with_itself_is_not_free() {
+        // three links in a plane: curling every joint brings the last one back through the first
+        let joint = |x: f64| ArmJoint {
+            name: String::new(),
+            origin: Vec3::new(x, 0.0, 0.0),
+            rpy: None,
+            axis: Vec3::new(0.0, 0.0, 1.0),
+            lower: -3.0,
+            upper: 3.0,
+        };
+        let s = ArmScenario {
+            arm: Arm {
+                base: None,
+                joints: vec![joint(0.0), joint(1.0), joint(1.0)],
+                tip: Vec3::new(1.0, 0.0, 0.0),
+                link_radius: 0.05,
+            },
+            start: vec![0.0, 0.0, 0.0],
+            goal: vec![0.0, 2.4, 2.4],
+            obstacles: Vec::new(),
+            boxes: Vec::new(),
+            config: ArmConfig {
+                max_iterations: 200,
+                ..ArmConfig::default()
+            },
+            seed: Some(1),
+        };
+        assert_eq!(plan_arm(&s), Err(ArmError::GoalInCollision));
+        assert!(validate_arm_path(&s, &[s.start.clone(), s.goal.clone()])
+            .unwrap()
+            .contains(&ArmPathIssue::WaypointInCollision { index: 1 }));
+        let open = ArmScenario {
+            config: ArmConfig {
+                self_collision: false,
+                ..s.config
+            },
+            ..s
+        };
+        assert!(plan_arm(&open).is_ok());
+    }
+
+    #[test]
+    fn the_distance_between_two_segments_is_the_closest_one() {
+        let v = Vec3::new;
+        let crossing = segment_distance(
+            v(-1.0, 0.0, 0.0),
+            v(1.0, 0.0, 0.0),
+            v(0.0, -1.0, 0.5),
+            v(0.0, 1.0, 0.5),
+        );
+        assert!((crossing - 0.5).abs() < 1e-12, "{crossing}");
+        let end_to_end = segment_distance(
+            v(0.0, 0.0, 0.0),
+            v(1.0, 0.0, 0.0),
+            v(2.0, 0.0, 0.0),
+            v(3.0, 0.0, 0.0),
+        );
+        assert!((end_to_end - 1.0).abs() < 1e-12, "{end_to_end}");
+        let points = segment_distance(
+            v(0.0, 0.0, 0.0),
+            v(0.0, 0.0, 0.0),
+            v(0.0, 2.0, 0.0),
+            v(0.0, 2.0, 0.0),
+        );
+        assert!((points - 2.0).abs() < 1e-12, "{points}");
+        let point_segment = segment_distance(
+            v(0.5, 1.0, 0.0),
+            v(0.5, 1.0, 0.0),
+            v(0.0, 0.0, 0.0),
+            v(1.0, 0.0, 0.0),
+        );
+        assert!((point_segment - 1.0).abs() < 1e-12, "{point_segment}");
     }
 
     #[test]

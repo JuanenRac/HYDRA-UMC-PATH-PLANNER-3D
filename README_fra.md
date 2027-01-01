@@ -223,6 +223,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── scenarios/                 scénarios JSON d'exemple
 ├── docs/                      documents du projet
 ├── images/                    Bannière et captures du README
+├── vendor/                    tiny_http avec des limites pour les clients
 ├── tools/                     outils du projet et vérifications de la CI
 ├── .github/                   workflow de CI et modèles de tickets
 ├── mejoras_futuras.txt        La liste complète et honnête de ce qui est délibérément reporté, et pourquoi

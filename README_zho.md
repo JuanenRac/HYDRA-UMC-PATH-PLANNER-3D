@@ -218,6 +218,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── scenarios/                 示例 JSON 场景
 ├── docs/                      项目文档
 ├── images/                    README 横幅和截图
+├── vendor/                    限制客户端占用量的 tiny_http
 ├── tools/                     项目工具和 CI 检查
 ├── .github/                   CI 工作流和 Issue 模板
 ├── mejoras_futuras.txt        完整、诚实地列出哪些内容被有意推迟及原因

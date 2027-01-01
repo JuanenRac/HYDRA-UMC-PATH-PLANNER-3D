@@ -12,8 +12,12 @@
 // and stays at its goal when it arrives, and a later robot plans as if it were alone (fixed obstacles only); then the two motions are compared in
 // time, exactly (the closest approach of two points that move in straight lines is solved, not sampled). When the later robot would come too
 // close to an earlier one it leaves later, in steps, up to a limit; when no departure works it goes back to planning around the whole path of
-// every earlier robot, as without timing. So timing only ever finds more fleets that can be planned, and a robot that is given a plan never
-// comes closer to another than the sum of their radii (the earlier one inflated as in the version without timing).
+// every earlier robot, as without timing. So a robot that is given a plan never comes closer to another than the sum of their radii (the other
+// one inflated as in the version without timing).
+//
+// A robot that has no path yet, or gets none, is still standing at its start. Without timing every other robot keeps clear of the start of each
+// robot that has no path. With timing a robot that is planned later checks its own wait at the start against the earlier ones, and a robot that
+// gets no plan is kept as an obstacle at its start for all the others (the fleet is planned again until no new robot fails).
 
 use crate::geometry::Vec3;
 use crate::obstacle::{Obstacle, Solid};
@@ -240,12 +244,31 @@ type PathPlanner = fn(
     u64,
 ) -> Result<Vec<Vec3>, PlanError>;
 
+/// The spheres that stand for a robot that does not move from its start. A start that is not a point cannot be kept clear: the plan of that
+/// robot is refused as invalid input.
+fn standing(robot: &FleetRobot) -> Vec<Obstacle> {
+    if !robot.start.is_finite() {
+        return Vec::new();
+    }
+    reserved_spheres(
+        &[robot.start],
+        robot.config.unwrap_or_default().robot_radius,
+    )
+}
+
 fn plan_untimed(fleet: &Fleet) -> Vec<FleetPlan> {
-    let mut obstacles = fleet.obstacles.clone();
+    // the paths of the robots that have one, and the starts of those that got none
+    let mut paths: Vec<Obstacle> = Vec::new();
+    let mut parked: Vec<Obstacle> = Vec::new();
     let mut plans = Vec::with_capacity(fleet.robots.len());
-    for robot in &fleet.robots {
+    for (index, robot) in fleet.robots.iter().enumerate() {
         let config = robot.config.unwrap_or_default();
         let seed = robot.seed.unwrap_or(1);
+        let mut obstacles = fleet.obstacles.clone();
+        obstacles.extend(paths.iter().copied());
+        obstacles.extend(parked.iter().copied());
+        // the robots after this one have not moved yet
+        obstacles.extend(fleet.robots[index + 1..].iter().flat_map(standing));
         let result = plan_with_boxes(
             robot.start,
             robot.goal,
@@ -255,8 +278,9 @@ fn plan_untimed(fleet: &Fleet) -> Vec<FleetPlan> {
             config,
             seed,
         );
-        if let Ok(path) = &result {
-            obstacles.extend(reserved_spheres(path, config.robot_radius));
+        match &result {
+            Ok(path) => paths.extend(reserved_spheres(path, config.robot_radius)),
+            Err(_) => parked.extend(standing(robot)),
         }
         plans.push(FleetPlan {
             id: robot.id.clone(),
@@ -268,6 +292,30 @@ fn plan_untimed(fleet: &Fleet) -> Vec<FleetPlan> {
 }
 
 fn plan_timed(fleet: &Fleet, timing: Timing, plan_path: PathPlanner) -> Vec<FleetPlan> {
+    // a robot that fails stays at its start for ever, which the robots planned before it did not know: plan again with it as an obstacle
+    // (every round adds one robot to `stuck`, so there are at most as many rounds as robots, plus one)
+    let mut stuck: Vec<Option<PlanError>> = vec![None; fleet.robots.len()];
+    loop {
+        match timed_round(fleet, timing, plan_path, &stuck) {
+            Ok(plans) => return plans,
+            Err((index, error)) => stuck[index] = Some(error),
+        }
+    }
+}
+
+/// One round of `plan_timed`: the plans of the whole fleet, or the first robot (not already in `stuck`) that gets none.
+fn timed_round(
+    fleet: &Fleet,
+    timing: Timing,
+    plan_path: PathPlanner,
+    stuck: &[Option<PlanError>],
+) -> Result<Vec<FleetPlan>, (usize, PlanError)> {
+    let mut fixed = fleet.obstacles.clone();
+    for (robot, error) in fleet.robots.iter().zip(stuck) {
+        if error.is_some() {
+            fixed.extend(standing(robot));
+        }
+    }
     let default_speed = positive_or(timing.speed, 1.0);
     let step = positive_or(timing.wait_step, 1.0);
     let max_wait = if timing.max_wait.is_finite() && timing.max_wait >= 0.0 {
@@ -279,7 +327,15 @@ fn plan_timed(fleet: &Fleet, timing: Timing, plan_path: PathPlanner) -> Vec<Flee
     let mut trajectories: Vec<Trajectory> = Vec::new();
     let mut reserved: Vec<Obstacle> = Vec::new();
     let mut plans = Vec::with_capacity(fleet.robots.len());
-    for robot in &fleet.robots {
+    for (index, robot) in fleet.robots.iter().enumerate() {
+        if let Some(error) = &stuck[index] {
+            plans.push(FleetPlan {
+                id: robot.id.clone(),
+                result: Err(error.clone()),
+                schedule: None,
+            });
+            continue;
+        }
         let config = robot.config.unwrap_or_default();
         let seed = robot.seed.unwrap_or(1);
         let speed = robot
@@ -293,7 +349,7 @@ fn plan_timed(fleet: &Fleet, timing: Timing, plan_path: PathPlanner) -> Vec<Flee
         let alone = plan_path(
             robot.start,
             robot.goal,
-            &fleet.obstacles,
+            &fixed,
             &fleet.boxes,
             fleet.workspace,
             config,
@@ -318,7 +374,7 @@ fn plan_timed(fleet: &Fleet, timing: Timing, plan_path: PathPlanner) -> Vec<Flee
                 }
                 if chosen.is_none() {
                     // no departure works: keep clear of the whole path of every earlier robot, as without timing
-                    let mut obstacles = fleet.obstacles.clone();
+                    let mut obstacles = fixed.clone();
                     obstacles.extend(reserved.iter().copied());
                     match plan_path(
                         robot.start,
@@ -353,14 +409,10 @@ fn plan_timed(fleet: &Fleet, timing: Timing, plan_path: PathPlanner) -> Vec<Flee
                     schedule: Some(schedule),
                 });
             }
-            (None, error) => plans.push(FleetPlan {
-                id: robot.id.clone(),
-                result: Err(error.unwrap_or(PlanError::NoPathFound)),
-                schedule: None,
-            }),
+            (None, error) => return Err((index, error.unwrap_or(PlanError::NoPathFound))),
         }
     }
-    plans
+    Ok(plans)
 }
 
 #[cfg(test)]
@@ -448,6 +500,71 @@ mod tests {
     }
 
     #[test]
+    fn a_robot_given_a_plan_never_goes_through_one_that_is_still_at_its_start() {
+        // b stands in the middle of the straight line of a, with and without timing
+        for timing in [
+            None,
+            Some(Timing {
+                speed: 1.0,
+                max_wait: 0.0,
+                wait_step: 1.0,
+            }),
+        ] {
+            let mut robots = vec![
+                robot("a", Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0), 1),
+                robot("b", Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 3.0, 0.0), 2),
+            ];
+            // b may only leave long after a has passed
+            robots[1].start_time = 100.0;
+            let fleet = Fleet {
+                robots,
+                obstacles: Vec::new(),
+                boxes: Vec::new(),
+                workspace: workspace(),
+                timing,
+            };
+            let plans = plan_fleet_scheduled(&fleet);
+            let limit = 2.0 * PlannerConfig::default().robot_radius;
+            if let Ok(path) = &plans[0].result {
+                for p in sampled(path) {
+                    assert!(p.distance(Vec3::new(2.0, 0.0, 0.0)) >= limit, "{p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_robot_that_fails_is_kept_as_an_obstacle_for_the_ones_planned_before_it() {
+        // b cannot move: its goal is outside the workspace, so it stays in the way of a for ever
+        for timing in [
+            None,
+            Some(Timing {
+                speed: 1.0,
+                max_wait: 60.0,
+                wait_step: 1.0,
+            }),
+        ] {
+            let fleet = Fleet {
+                robots: vec![
+                    robot("a", Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0), 1),
+                    robot("b", Vec3::new(2.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0), 2),
+                ],
+                obstacles: Vec::new(),
+                boxes: Vec::new(),
+                workspace: workspace(),
+                timing,
+            };
+            let plans = plan_fleet_scheduled(&fleet);
+            assert_eq!(plans[1].result, Err(PlanError::GoalOutsideWorkspace));
+            let path = plans[0].result.as_ref().expect("a can go around b");
+            let limit = 2.0 * PlannerConfig::default().robot_radius;
+            for p in sampled(path) {
+                assert!(p.distance(Vec3::new(2.0, 0.0, 0.0)) >= limit, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_robot_that_starts_where_the_first_starts_gets_no_plan_and_the_others_go_on() {
         let fleet = Fleet {
             robots: vec![
@@ -461,7 +578,8 @@ mod tests {
             timing: None,
         };
         let results = plan_fleet(&fleet);
-        assert!(results[0].1.is_ok());
+        // two robots in the same place: neither can be shown to move without touching the other
+        assert_eq!(results[0].1, Err(PlanError::StartInsideObstacle));
         assert_eq!(results[1].1, Err(PlanError::StartInsideObstacle));
         assert!(results[2].1.is_ok(), "{:?}", results[2].1);
     }
@@ -646,7 +764,7 @@ mod tests {
             robot("b", Vec3::new(-3.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0), 2),
         ];
         let plans = plan_fleet_scheduled(&timed(robots, 60.0));
-        assert!(plans[0].result.is_ok());
+        assert_eq!(plans[0].result, Err(PlanError::StartInsideObstacle));
         assert_eq!(plans[1].result, Err(PlanError::StartInsideObstacle));
         assert_eq!(plans[1].schedule, None);
     }

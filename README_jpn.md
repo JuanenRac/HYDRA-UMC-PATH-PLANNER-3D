@@ -226,6 +226,7 @@ HYDRA-UMC-PATH-PLANNER-3D/
 ├── scenarios/                 JSON シナリオの例
 ├── docs/                      プロジェクトの文書
 ├── images/                    README のバナーとスクリーンショット
+├── vendor/                    クライアントが占有できる量に上限を設けた tiny_http
 ├── tools/                     プロジェクトのツールと CI の検査
 ├── .github/                   CI ワークフローと Issue テンプレート
 ├── mejoras_futuras.txt        意図的に後回しにした内容とその理由を完全にまとめた正直なリスト

@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A fleet plan no longer crosses a robot that is still standing:** in the untimed plan the start of a robot that has not been planned yet, or that failed, is an obstacle for the others; in the timed plan a robot that fails is kept as an obstacle for all of them.
+- **Rounding can no longer move the ends of a path or put it into an obstacle:** start and goal are kept as given and the rounded path is checked again; when it does not pass, the path comes back unrounded with `"rounding": "not_applied"`.
+- **The arm planner no longer brushes past thin obstacles between two checks:** each move is checked by halving it until the clearance of both ends covers what the arm travels, and a move that cannot be proved free is refused.
+- **The arm can no longer fold into itself:** links that are not neighbours are kept apart (`self_collision`, on by default).
+- **One slow or oversized request no longer stops `serve`:** each request has its own thread, at most 4 plans run at once (`503` busy beyond that) and a body above 16 MiB is refused before it is kept.
+
 ### Changed
 
 - The README files in the eight languages state the current number of automated tests, 208.
