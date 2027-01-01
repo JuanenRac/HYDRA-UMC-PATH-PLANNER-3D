@@ -108,19 +108,49 @@ impl PlanMeta {
 /// The highest number of decimals `output_decimals` accepts.
 const MAX_OUTPUT_DECIMALS: u8 = 12;
 
-fn round_path(path: Vec<Vec3>, decimals: Option<u8>) -> Vec<Vec3> {
-    let Some(decimals) = decimals else {
-        return path;
-    };
+/// The inner waypoints of `path` with `decimals` decimals; the start and the goal are never moved.
+fn round_path(path: &[Vec3], decimals: u8) -> Vec<Vec3> {
     let scale = 10f64.powi(i32::from(decimals));
     let round = |v: f64| (v * scale).round() / scale;
-    path.into_iter()
-        .map(|p| Vec3 {
-            x: round(p.x),
-            y: round(p.y),
-            z: round(p.z),
+    let last = path.len().saturating_sub(1);
+    path.iter()
+        .enumerate()
+        .map(|(index, &p)| {
+            if index == 0 || index == last {
+                p
+            } else {
+                Vec3 {
+                    x: round(p.x),
+                    y: round(p.y),
+                    z: round(p.z),
+                }
+            }
         })
         .collect()
+}
+
+/// The path to give out: rounded when asked for and still safe, otherwise as computed. The second value is `Some("not_applied")` when rounding
+/// was asked for and refused because the rounded path no longer passes the validator.
+fn output_path(
+    path: Vec<Vec3>,
+    decimals: Option<u8>,
+    obstacles: &[Obstacle],
+    boxes: &[Solid],
+    workspace: &Workspace,
+    robot_radius: f64,
+) -> (Vec<Vec3>, Option<&'static str>) {
+    let Some(decimals) = decimals else {
+        return (path, None);
+    };
+    let rounded = round_path(&path, decimals);
+    if validate_path_with_boxes(&rounded, obstacles, boxes, workspace, robot_radius).is_empty() {
+        (rounded, None)
+    } else {
+        eprintln!(
+            "[path-planner-3d] the path rounded to {decimals} decimals is not safe: it is written as computed"
+        );
+        (path, Some("not_applied"))
+    }
 }
 
 impl Scenario {
@@ -162,6 +192,9 @@ enum PlanOutcome {
         frame: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         meta: Option<PlanMeta>,
+        /// "not_applied" when `output_decimals` would have made the path unsafe
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rounding: Option<&'static str>,
     },
     #[serde(rename = "error")]
     Error { reason: String },
@@ -453,8 +486,17 @@ fn plan_scenario_text(text: &str, max_duration_ms: u64, always_meta: bool) -> (u
         seed,
     ) {
         Ok((path, stats)) => {
+            let (path, rounding) = output_path(
+                path,
+                scenario.output_decimals,
+                &scenario.obstacles,
+                &scenario.boxes,
+                &scenario.workspace,
+                robot_radius,
+            );
             let outcome = PlanOutcome::Ok {
-                path: round_path(path, scenario.output_decimals),
+                path,
+                rounding,
                 frame,
                 meta: (always_meta || scenario.output_meta)
                     .then(|| PlanMeta::new(stats, seed, robot_radius)),
@@ -801,11 +843,22 @@ fn main() -> ExitCode {
         config,
         seed,
     ) {
-        Ok((path, stats)) => PlanOutcome::Ok {
-            path: round_path(path, output_decimals),
-            frame,
-            meta: output_meta.then(|| PlanMeta::new(stats, seed, robot_radius)),
-        },
+        Ok((path, stats)) => {
+            let (path, rounding) = output_path(
+                path,
+                output_decimals,
+                &scenario.obstacles,
+                &boxes,
+                &scenario.workspace,
+                robot_radius,
+            );
+            PlanOutcome::Ok {
+                path,
+                rounding,
+                frame,
+                meta: output_meta.then(|| PlanMeta::new(stats, seed, robot_radius)),
+            }
+        }
         Err(e) => PlanOutcome::Error {
             reason: plan_error_reason(e),
         },
@@ -913,6 +966,7 @@ mod frame_tests {
     fn the_frame_appears_in_the_output_only_when_given() {
         let with = serde_json::to_value(PlanOutcome::Ok {
             path: vec![],
+            rounding: None,
             frame: Some("world".into()),
             meta: None,
         })
@@ -920,6 +974,7 @@ mod frame_tests {
         assert_eq!(with["frame"], "world");
         let without = serde_json::to_value(PlanOutcome::Ok {
             path: vec![],
+            rounding: None,
             frame: None,
             meta: None,
         })
@@ -955,5 +1010,46 @@ mod frame_tests {
             "workspace":{"min":{"x":-2,"y":-2,"z":-2},"max":{"x":2,"y":2,"z":2}},"frame":"table"}"#;
         let scenario: Scenario = serde_json::from_str(raw).unwrap();
         assert_eq!(scenario.resolve().frame.as_deref(), Some("table"));
+    }
+}
+
+#[cfg(test)]
+mod output_path_tests {
+    use super::*;
+
+    fn cube() -> Workspace {
+        Workspace {
+            min: Vec3::new(-5.0, -5.0, -5.0),
+            max: Vec3::new(5.0, 5.0, 5.0),
+        }
+    }
+
+    #[test]
+    fn rounding_never_moves_the_start_or_the_goal() {
+        let path = vec![
+            Vec3::new(0.04, 0.0, 0.0),
+            Vec3::new(1.04, 1.04, 0.0),
+            Vec3::new(2.04, 0.0, 0.0),
+        ];
+        let (given, rounding) = output_path(path.clone(), Some(1), &[], &[], &cube(), 0.1);
+        assert_eq!(rounding, None);
+        assert_eq!(given[0], path[0]);
+        assert_eq!(given[1], Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(given[2], path[2]);
+    }
+
+    #[test]
+    fn a_rounding_that_would_cross_an_obstacle_is_not_applied() {
+        // the middle waypoint passes over the sphere; rounded to whole metres it lands inside it
+        let path = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.4, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let sphere = [Obstacle::new(Vec3::new(1.0, 0.0, 0.0), 0.2)];
+        assert!(validate_path_with_boxes(&path, &sphere, &[], &cube(), 0.1).is_empty());
+        let (given, rounding) = output_path(path.clone(), Some(0), &sphere, &[], &cube(), 0.1);
+        assert_eq!(given, path);
+        assert_eq!(rounding, Some("not_applied"));
     }
 }

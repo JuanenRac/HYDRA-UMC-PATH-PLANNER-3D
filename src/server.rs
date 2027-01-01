@@ -11,6 +11,7 @@
 //! `PATH_PLANNER_TOKEN`) or the operator says on purpose that it may be open (`--allow-anonymous`).
 
 use std::io::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -227,6 +228,31 @@ fn remember(body: &str, status: u16, answer: &str, repeatable: bool) {
     }
 }
 
+/// The most plans worked on at the same time; another one is answered 503.
+const MAX_PLANS: usize = 4;
+
+/// One of the `MAX_PLANS` places, free again when dropped.
+struct PlanSlot<'a>(&'a AtomicUsize);
+
+impl<'a> PlanSlot<'a> {
+    fn take(running: &'a AtomicUsize) -> Option<Self> {
+        running
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < MAX_PLANS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| PlanSlot(running))
+    }
+}
+
+impl Drop for PlanSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+static PLANS_RUNNING: AtomicUsize = AtomicUsize::new(0);
+
 /// `POST /plan`: the plan for the scenario in the body. Called only when the route is open.
 fn handle_plan(mut request: Request, token: &Option<String>, plan: &PlanSettings) {
     let allowed = if token.is_some() {
@@ -245,6 +271,10 @@ fn handle_plan(mut request: Request, token: &Option<String>, plan: &PlanSettings
         write_json(request, 413, &json!({"error": "request body too large"}));
         return;
     }
+    let Some(_slot) = PlanSlot::take(&PLANS_RUNNING) else {
+        write_json(request, 503, &json!({"error": "busy: try again later"}));
+        return;
+    };
     let mut body = String::new();
     let limit = plan.max_body_bytes as u64 + 1;
     let read = std::io::Read::read_to_string(
@@ -318,41 +348,59 @@ pub fn run(server: &Server, token: &Option<String>, metrics: bool) {
 /// `run`, with the settings of `POST /plan`.
 pub fn run_with(server: &Server, token: &Option<String>, metrics: bool, plan: PlanSettings) {
     METRICS.start();
+    let address = std::sync::Arc::new(server.server_addr());
     for request in server.incoming_requests() {
-        let credential = token.is_some();
-        let Some(request) = crate::host_guard::screen(request, &server.server_addr(), credential)
-        else {
-            continue;
-        };
-        if is_metrics_request(&request) {
-            // closed unless the configuration opens it (then the route does not exist)
-            if !metrics {
-                write_json(request, 404, &json!({"error": "not found"}));
-                continue;
-            }
-            // with a token the caller presents it; without one only a caller on this machine may read the numbers
-            let allowed = if token.is_some() {
-                authorized(&request, token)
-            } else {
-                request.remote_addr().is_some_and(|a| a.ip().is_loopback())
-            };
-            METRICS.respond(request, VERSION, allowed, &[]);
-            continue;
+        // one thread for each request: a long plan or a client that is slow to send holds up nobody else
+        let address = std::sync::Arc::clone(&address);
+        let token = token.clone();
+        let spawned = std::thread::Builder::new()
+            .spawn(move || answer(request, &address, &token, metrics, &plan));
+        if let Err(e) = spawned {
+            eprintln!("serve: could not start a thread for a request: {e}");
         }
-        let path = request.url().split('?').next().unwrap_or("").to_string();
-        if request.method() == &Method::Post && path == "/plan" && plan.enabled {
-            handle_plan(request, token, &plan);
-            continue;
-        }
-        if request.method() == &Method::Get && path == "/health" {
-            write_json(
-                request,
-                200,
-                &json!({"status": "ok", "name": NAME, "version": VERSION}),
-            );
-        } else {
+    }
+}
+
+/// Answers one request.
+fn answer(
+    request: Request,
+    address: &tiny_http::ListenAddr,
+    token: &Option<String>,
+    metrics: bool,
+    plan: &PlanSettings,
+) {
+    let credential = token.is_some();
+    let Some(request) = crate::host_guard::screen(request, address, credential) else {
+        return;
+    };
+    if is_metrics_request(&request) {
+        // closed unless the configuration opens it (then the route does not exist)
+        if !metrics {
             write_json(request, 404, &json!({"error": "not found"}));
+            return;
         }
+        // with a token the caller presents it; without one only a caller on this machine may read the numbers
+        let allowed = if token.is_some() {
+            authorized(&request, token)
+        } else {
+            request.remote_addr().is_some_and(|a| a.ip().is_loopback())
+        };
+        METRICS.respond(request, VERSION, allowed, &[]);
+        return;
+    }
+    let path = request.url().split('?').next().unwrap_or("").to_string();
+    if request.method() == &Method::Post && path == "/plan" && plan.enabled {
+        handle_plan(request, token, plan);
+        return;
+    }
+    if request.method() == &Method::Get && path == "/health" {
+        write_json(
+            request,
+            200,
+            &json!({"status": "ok", "name": NAME, "version": VERSION}),
+        );
+    } else {
+        write_json(request, 404, &json!({"error": "not found"}));
     }
 }
 
@@ -605,6 +653,61 @@ mod tests {
         let (status, answer) = post(port, "/plan", None, inside);
         assert_eq!(status, 422, "{answer}");
         assert!(answer.contains("goal_inside_obstacle"), "{answer}");
+    }
+
+    #[test]
+    fn a_body_that_does_not_arrive_does_not_hold_up_health() {
+        let port = start_plan(None, plan_on());
+        let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            slow,
+            "POST /plan HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2000\r\n\r\n{{"
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        let mut other = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        other
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            other,
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut raw = String::new();
+        other.read_to_string(&mut raw).expect("health answers");
+        assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_body_announced_far_above_any_limit_is_refused_without_being_read() {
+        let port = start_plan(None, plan_on());
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /plan HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999999\r\n\r\n"
+        )
+        .unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).expect("answered");
+        assert!(raw.starts_with("HTTP/1.1 413"), "{raw}");
+        assert_eq!(get(port, "/health", None).0, 200);
+    }
+
+    #[test]
+    fn only_a_few_plans_run_at_the_same_time() {
+        let running = AtomicUsize::new(0);
+        let taken: Vec<_> = (0..MAX_PLANS)
+            .map(|_| PlanSlot::take(&running).expect("a free place"))
+            .collect();
+        assert!(PlanSlot::take(&running).is_none());
+        drop(taken);
+        assert!(PlanSlot::take(&running).is_some());
     }
 
     #[test]

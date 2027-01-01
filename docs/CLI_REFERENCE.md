@@ -266,6 +266,13 @@ real minimal-failure scenario as a regression fixture once one is found.
 | `0` | ok — a path was found (`status: "ok"`), or `validate` reports `status: "safe"`, or `shrink` reports `status: "no_failure"`, or bare/no-argument usage output |
 | `1` | planner error (`status: "error"`), `validate` reports `status: "unsafe"`, `shrink` reports `status: "minimal_failure"` (a real bug was found and minimized), missing/unreadable/malformed scenario or path file, or missing `validate`/`shrink` arguments |
 
+## Safety of the arm, rounding and fleets
+
+* **Arm moves** are checked over the whole interval, not only at samples: a move is halved until the clearance at its ends covers the distance the arm travels. A move that cannot be proved free within the limit of checks is refused, so the check is on the cautious side.
+* **`self_collision`** (arm scenarios, `true` by default): links that are not neighbours must stay two link radii apart. `false` switches the check off.
+* **Rounding** never moves the start or the goal. When the rounded path touches something, the answer carries the unrounded path and `"rounding": "not_applied"`.
+* **Fleets:** a robot that has not moved yet, or that could not be planned, is an obstacle where it stands.
+
 ## `serve` (optional, off unless asked for)
 
 ```
@@ -283,6 +290,8 @@ A small HTTP listener. Unless the configuration opens `POST /plan` (see below) i
 * **`metrics`:** `GET /metrics` in the text format of Prometheus, off unless `enabled` is `true` (closed, the route answers `404` like any unknown path, even with the token); read at start. Open, it answers a caller on this machine, or any caller that presents the bearer token when the service has one (`401` otherwise). It publishes numbers only (version, uptime, responses by class of status and health); no label carries a path, an address or a scenario.
 
 * **`plan`:** `POST /plan` plans the scenario in the body (the same JSON as the command line) and answers the same JSON. Off unless `enabled` is `true`: closed, the route answers `404` like any unknown path. Open, it needs the bearer token when one is set; without a token only a caller on this machine is answered, and `serve` refuses to start with the route open on an address other than the loopback unless a token is set (`--allow-anonymous` is not enough). `max_body_bytes` (1024 to 16777216, default 1048576) caps the body (`413` above it) and `max_duration_ms` (100 to 600000, default 10000) caps the search whatever the scenario asks for (`504` when it is hit). With `"meta": true` (default `false`) every successful answer carries `meta`; an answer the clock cut is not kept for a repeated request. A scenario that cannot be read or is not valid is `400`; no path, or a start or goal that cannot be used, is `422`; a scenario cannot name a `zones_file` in a request (send the boxes). The last 32 answers are kept by the text of the scenario, which includes the seed, so a repeated request gets the same answer without a new search. The service answers one request at a time, so a long search holds the others up to the limit.
+
+Each request is handled on its own thread, so `/health` answers while a plan runs. At most 4 plans run at once: one more is answered `503` busy. A body above 16 MiB is refused with `413`.
 
 ## Not yet wired in
 
