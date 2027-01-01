@@ -236,12 +236,14 @@ struct PlanSlot<'a>(&'a AtomicUsize);
 
 impl<'a> PlanSlot<'a> {
     fn take(running: &'a AtomicUsize) -> Option<Self> {
-        running
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < MAX_PLANS).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| PlanSlot(running))
+        let mut n = running.load(Ordering::SeqCst);
+        while n < MAX_PLANS {
+            match running.compare_exchange(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(PlanSlot(running)),
+                Err(seen) => n = seen,
+            }
+        }
+        None
     }
 }
 
